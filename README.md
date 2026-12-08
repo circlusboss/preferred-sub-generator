@@ -479,4 +479,4 @@ docs/                详细文档
 
 本项目基于 MIT 协议开源，见 [LICENSE](LICENSE)。
 
-# Update Cloudflare Pages deployment
+# Update Cloudflare Pages deployment 2
