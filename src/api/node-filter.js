@@ -247,7 +247,7 @@ function nodeColoKey(node, score) {
 }
 
 function selectWithColoBalance(entries, target, maxPerColo) {
-  if (entries.length <= target) return entries;
+  if (target <= 0) return [];
   const cap = Math.max(1, Math.min(Number(maxPerColo) || DEFAULT_COLO_MAX_NODES, MAX_COLO_MAX_NODES));
   for (let perColo = cap; perColo <= target; perColo += 1) {
     const counts = new Map();
