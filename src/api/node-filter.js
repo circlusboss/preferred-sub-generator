@@ -231,6 +231,39 @@ export function readMinNodes(env = {}) {
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : DEFAULT_MIN_NODES;
 }
 
+// 按 Cloudflare colo 限制单一机房占比。先用初始配额挑选；若不足目标数量，
+// 逐级放宽配额，直到达到目标或候选池耗尽。全程保持原排序，不牺牲 CM 实测优先级。
+const DEFAULT_COLO_MAX_NODES = 8;
+const MAX_COLO_MAX_NODES = 30;
+
+export function readColoMaxNodes(env = {}) {
+  const n = Number(env.SUB_COLO_MAX_NODES);
+  return Number.isFinite(n) && n >= 1 ? Math.min(Math.floor(n), MAX_COLO_MAX_NODES) : DEFAULT_COLO_MAX_NODES;
+}
+
+function nodeColoKey(node, score) {
+  const value = score?.colo || node?.userColo || node?.colo;
+  return String(value || "UNKNOWN").trim().toUpperCase() || "UNKNOWN";
+}
+
+function selectWithColoBalance(entries, target, maxPerColo) {
+  if (target <= 0) return [];
+  const cap = Math.max(1, Math.min(Number(maxPerColo) || DEFAULT_COLO_MAX_NODES, MAX_COLO_MAX_NODES));
+  for (let perColo = cap; perColo <= target; perColo += 1) {
+    const counts = new Map();
+    const selected = [];
+    for (const entry of entries) {
+      const colo = nodeColoKey(entry.node, entry.score);
+      const count = counts.get(colo) || 0;
+      if (count >= perColo) continue;
+      counts.set(colo, count + 1);
+      selected.push(entry);
+      if (selected.length >= target) return selected;
+    }
+  }
+  return entries.slice(0, target);
+}
+
 export function selectVerifiedNodes(nodes, scores, { limit, minNodes, env = {}, rttDropMs, fill = true } = {}) {
   const list = Array.isArray(nodes) ? nodes : [];
   const dropMs = rttDropMs ?? readRttDropMs(env);
@@ -251,7 +284,9 @@ export function selectVerifiedNodes(nodes, scores, { limit, minNodes, env = {}, 
   }
   measured.sort(byRank);
 
-  const verified = [...measured.map(({ node, score }) => decorateMeasured(node, score)), ...pinned];
+  const measuredTarget = Math.min(measured.length, cap);
+  const balancedMeasured = selectWithColoBalance(measured, measuredTarget, readColoMaxNodes(env));
+  const verified = [...balancedMeasured.map(({ node, score }) => decorateMeasured(node, score)), ...pinned];
   // fill=false（开了落地白名单）：没实测过的节点证明不了落地，不拿来补位
   const filler = fill && verified.length < floor ? rest.slice(0, floor - verified.length) : [];
   let result = [...verified, ...filler];

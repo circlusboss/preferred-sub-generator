@@ -146,7 +146,7 @@ test("P1-3 preferredPort follows custom port order when provided", () => {
   assert.equal(preferredPort({ address: "1.1.1.1", port: 2087, ports: [2087] }, [8443]), 2087);
 });
 
-import { selectVerifiedNodes as selectVerifiedNodesForTest } from "../src/api/node-filter.js";
+import { readColoMaxNodes, selectVerifiedNodes as selectVerifiedNodesForTest } from "../src/api/node-filter.js";
 
 test("selectVerifiedNodes: 实测 ok > 手动置顶 > 补齐，判死剔除，结果确定", () => {
   const pool = [
@@ -172,4 +172,31 @@ test("selectVerifiedNodes: 全部判死时回退原列表", () => {
   const pool = [{ address: "a" }];
   const scores = new Map([["a", { unreachable: true }]]);
   assert.equal(selectVerifiedNodesForTest(pool, scores, { minNodes: 0 }).length, 1);
+});
+
+
+test("selectVerifiedNodes balances measured nodes across colos with the default per-colo cap", () => {
+  const pool = [
+    ...Array.from({ length: 12 }, (_, i) => ({ address: `hkg-${i}`, colo: "HKG" })),
+    ...Array.from({ length: 12 }, (_, i) => ({ address: `lax-${i}`, colo: "LAX" })),
+  ];
+  const scores = new Map(pool.map((node, i) => [node.address, {
+    rtt: 20 + i, colo: node.colo, samples: 3, unreachable: false,
+  }]));
+  const selected = selectVerifiedNodesForTest(pool, scores, { limit: 12, minNodes: 0 });
+  assert.equal(selected.length, 12);
+  assert.equal(selected.filter((node) => node.colo === "HKG").length, 8);
+  assert.equal(selected.filter((node) => node.colo === "LAX").length, 4);
+});
+
+test("selectVerifiedNodes progressively relaxes colo cap when one colo is the only source", () => {
+  const pool = Array.from({ length: 10 }, (_, i) => ({ address: `hkg-${i}`, colo: "HKG" }));
+  const scores = new Map(pool.map((node, i) => [node.address, {
+    rtt: 20 + i, colo: "HKG", samples: 3, unreachable: false,
+  }]));
+  const selected = selectVerifiedNodesForTest(pool, scores, { limit: 10, minNodes: 0 });
+  assert.equal(selected.length, 10);
+  assert.equal(readColoMaxNodes({}), 8);
+  assert.equal(readColoMaxNodes({ SUB_COLO_MAX_NODES: "5" }), 5);
+  assert.equal(readColoMaxNodes({ SUB_COLO_MAX_NODES: "99" }), 30);
 });
